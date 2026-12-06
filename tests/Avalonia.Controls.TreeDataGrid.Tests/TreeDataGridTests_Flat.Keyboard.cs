@@ -66,9 +66,12 @@ namespace Avalonia.Controls.TreeDataGridTests
                 Assert.Equal(Enumerable.Range(5, 95), target.RowSelection!.SelectedIndexes.Select(x => x[0]));
                 AssertFocusedRow(window, 99);
 
+                // Ctrl+Shift adds the range from the anchor (row 5) to the selection rather than
+                // replacing it, so rows 6 to 99 stay selected.
                 PressKey(window, Key.Home, KeyModifiers.Control | KeyModifiers.Shift);
 
-                Assert.Equal(Enumerable.Range(0, 6), target.RowSelection.SelectedIndexes.Select(x => x[0]));
+                Assert.Equal(Enumerable.Range(0, 100), target.RowSelection.SelectedIndexes.Select(x => x[0]));
+                Assert.Equal(new IndexPath(5), target.RowSelection.RangeAnchorIndex);
                 AssertFocusedRow(window, 0);
             }
 

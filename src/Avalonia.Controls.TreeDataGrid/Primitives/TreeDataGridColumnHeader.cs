@@ -2,6 +2,7 @@
 using System.ComponentModel;
 using Avalonia.Controls.Models.TreeDataGrid;
 using Avalonia.Input;
+using Avalonia.Interactivity;
 using Avalonia.Controls.Utils;
 using Avalonia.VisualTree;
 
@@ -33,6 +34,8 @@ namespace Avalonia.Controls.Primitives
         private Thumb? _resizer;
         private Point? _reorderPressPoint;
         private bool _isReordering;
+        private IPointer? _reorderPointer;
+        private TopLevel? _reorderTopLevel;
 
         public bool CanUserResize
         {
@@ -135,7 +138,13 @@ namespace Avalonia.Controls.Primitives
                     return;
 
                 _isReordering = true;
+                _reorderPointer = e.Pointer;
                 PseudoClasses.Set(":dragging", true);
+
+                // The header may not have focus during the drag, so Escape is listened for on the
+                // top level, before anything else sees it, until the drag ends.
+                _reorderTopLevel = TopLevel.GetTopLevel(this);
+                _reorderTopLevel?.AddHandler(KeyDownEvent, OnReorderKeyDown, RoutingStrategies.Tunnel);
             }
 
             _owner.UpdateColumnReorder(position.X);
@@ -185,7 +194,24 @@ namespace Avalonia.Controls.Primitives
                 _owner?.CancelColumnReorder();
             }
 
+            _reorderTopLevel?.RemoveHandler(KeyDownEvent, OnReorderKeyDown);
+            _reorderTopLevel = null;
+            _reorderPointer = null;
             _reorderPressPoint = null;
+        }
+
+        // Escape during a drag cancels it: no column moves, and releasing the capture un-presses
+        // the button so that the release that follows does not sort.
+        private void OnReorderKeyDown(object? sender, KeyEventArgs e)
+        {
+            if (e.Key != Key.Escape || !_isReordering)
+                return;
+
+            var pointer = _reorderPointer;
+
+            EndReorder();
+            pointer?.Capture(null);
+            e.Handled = true;
         }
 
         private void ResizerDoubleTapped(object? sender, Interactivity.RoutedEventArgs e)

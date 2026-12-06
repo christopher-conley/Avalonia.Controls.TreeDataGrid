@@ -106,7 +106,7 @@ namespace Avalonia.Controls.Selection
 
                     if (!e.Handled && (!ctrl || shift || firstOrLast))
                     {
-                        e.Handled = MoveSelection(sender, direction.Value, shift, anchor);
+                        e.Handled = MoveSelection(sender, direction.Value, shift, ctrl && shift && !SingleSelect, anchor);
                     }
 
                     if (!e.Handled && direction == NavigationDirection.Left
@@ -189,6 +189,124 @@ namespace Avalonia.Controls.Selection
 
             if (begin >= 0)
                 SelectRange(parent, begin, end);
+        }
+
+        /// <summary>
+        /// Selects the rows from one row index to another, both included.
+        /// </summary>
+        /// <param name="fromRowIndex">The row index the selection starts from.</param>
+        /// <param name="toRowIndex">The row index the selection extends to.</param>
+        /// <remarks>
+        /// The rows are recorded as ranges of sibling items rather than one by one, so selecting many
+        /// rows costs about as much as selecting one. The result is the same as selecting each row in
+        /// turn from <paramref name="fromRowIndex"/> to <paramref name="toRowIndex"/>: the rows shown
+        /// (in display order, whatever the sort order) are selected, the anchor index is set to the
+        /// item of <paramref name="toRowIndex"/>, and the selected index, if it is not already set, to
+        /// the item of <paramref name="fromRowIndex"/>. In single selection mode each row is selected
+        /// in turn, which leaves the last one selected.
+        /// </remarks>
+        internal void SelectRows(int fromRowIndex, int toRowIndex)
+        {
+            var rows = _source.Rows;
+            using var update = BatchUpdate();
+
+            if (SingleSelect)
+            {
+                var step = fromRowIndex <= toRowIndex ? 1 : -1;
+
+                for (var i = fromRowIndex; ; i += step)
+                {
+                    Select(rows.RowIndexToModelIndex(i));
+                    if (i == toRowIndex)
+                        break;
+                }
+
+                return;
+            }
+
+            // Row indexes outside the rows select nothing, as selecting them one by one would.
+            var first = Math.Max(Math.Min(fromRowIndex, toRowIndex), 0);
+            var last = Math.Min(Math.Max(fromRowIndex, toRowIndex), rows.Count - 1);
+
+            if (first > last)
+                return;
+
+            fromRowIndex = Math.Clamp(fromRowIndex, first, last);
+            toRowIndex = Math.Clamp(toRowIndex, first, last);
+
+            var setSelectedIndex = update.Operation.SelectedIndex == default;
+
+            if (_source is not HierarchicalTreeDataGridSource<TModel> && !_source.IsSorted)
+            {
+                // An unsorted flat source shows item n as row n.
+                SelectRange(default, first, last);
+            }
+            else
+            {
+                // Rows that are next to each other need not be consecutive items: a sorted source
+                // shows the items in another order and a hierarchical one interleaves the children
+                // of different parents. Collect the items of the rows by parent, then select each
+                // run of consecutive sibling indexes as one range.
+                var siblingsByParent = new Dictionary<IndexPath, List<int>>();
+                var parent = default(IndexPath);
+                List<int>? siblings = null;
+
+                for (var i = first; i <= last; ++i)
+                {
+                    var modelIndex = rows.RowIndexToModelIndex(i);
+
+                    if (modelIndex == default)
+                        continue;
+
+                    var itemParent = modelIndex[..^1];
+
+                    if (siblings is null || itemParent != parent)
+                    {
+                        if (!siblingsByParent.TryGetValue(itemParent, out siblings))
+                        {
+                            siblings = new List<int>();
+                            siblingsByParent.Add(itemParent, siblings);
+                        }
+
+                        parent = itemParent;
+                    }
+
+                    siblings.Add(modelIndex[^1]);
+                }
+
+                foreach (var entry in siblingsByParent)
+                {
+                    var indexes = entry.Value;
+                    indexes.Sort();
+
+                    var begin = indexes[0];
+                    var end = begin;
+
+                    for (var i = 1; i < indexes.Count; ++i)
+                    {
+                        var index = indexes[i];
+
+                        if (index > end + 1)
+                        {
+                            SelectRange(entry.Key, begin, end);
+                            begin = index;
+                        }
+
+                        end = index;
+                    }
+
+                    SelectRange(entry.Key, begin, end);
+                }
+            }
+
+            var o = update.Operation;
+            var fromModelIndex = rows.RowIndexToModelIndex(fromRowIndex);
+            var toModelIndex = rows.RowIndexToModelIndex(toRowIndex);
+
+            if (setSelectedIndex && fromModelIndex != default)
+                o.SelectedIndex = fromModelIndex;
+            if (toModelIndex != default)
+                o.AnchorIndex = toModelIndex;
         }
 
         protected void HandleTextInput(string? text, TreeDataGrid treeDataGrid, int selectedRowIndex)
@@ -296,9 +414,16 @@ namespace Avalonia.Controls.Selection
                 return false;
             }
 
+            // Shift+PageUp and Shift+PageDown extend the selection from the range anchor, as
+            // Shift and the arrow keys do, and Ctrl+Shift adds that range to the selection. (The
+            // add is passed as the toggle modifier, so only when a range is possible: a toggle on
+            // its own would deselect the row in single selection mode.)
+            var shift = e.KeyModifiers.HasFlag(KeyModifiers.Shift);
+            var addRange = shift && !SingleSelect && e.KeyModifiers.HasFlag(KeyModifiers.Control);
+
             void UpdateSelectionAndBringIntoView(int newIndex)
             {
-                UpdateSelection(sender, newIndex, true);
+                UpdateSelection(sender, newIndex, true, rangeModifier: shift, toggleModifier: addRange);
                 FocusRow(sender, sender.RowsPresenter?.BringIntoView(newIndex));
                 e.Handled = true;
             }
@@ -311,7 +436,10 @@ namespace Avalonia.Controls.Selection
                 {
                     var newIndex = 0;
                     var isIndexSet = false;
-                    int selectedIndex = sender.Rows!.ModelIndexToRowIndex(SelectedIndex);
+                    // A range moves its far end (the anchor index), which is the row with focus;
+                    // the selected index stays at the row the range started from.
+                    int selectedIndex = sender.Rows!.ModelIndexToRowIndex(
+                        shift && !SingleSelect ? AnchorIndex : SelectedIndex);
                     if (e.Key == Key.PageDown)
                     {
                         for (int i = childrenCount - 1; i >= 0; i--)
@@ -510,23 +638,15 @@ namespace Avalonia.Controls.Selection
             {
                 if (!treeDataGrid.QueryCancelSelection())
                 {
-                    var anchor = RangeAnchorIndex;
-                    var i = Math.Max(_source.Rows.ModelIndexToRowIndex(anchor), 0);
-                    var step = i < rowIndex ? 1 : -1;
+                    var anchorRowIndex = Math.Max(_source.Rows.ModelIndexToRowIndex(RangeAnchorIndex), 0);
 
                     using (BatchUpdate())
                     {
-                        Clear();
-
-                        while (true)
-                        {
-                            var m = _source.Rows.RowIndexToModelIndex(i);
-                            Select(m);
-                            anchor = m;
-                            if (i == rowIndex)
-                                break;
-                            i += step;
-                        }
+                        // With the toggle modifier as well (Ctrl+Shift) the range is added to the
+                        // selection; otherwise it replaces it. Either way the range anchor stays.
+                        if (!toggleModifier)
+                            Clear();
+                        SelectRows(anchorRowIndex, rowIndex);
                     }
                 }
             }
@@ -534,10 +654,19 @@ namespace Avalonia.Controls.Selection
             {
                 if (!treeDataGrid.QueryCancelSelection())
                 {
-                    if (IsSelected(modelIndex) == true)
-                        Deselect(modelIndex);
-                    else
-                        Select(modelIndex);
+                    using (BatchUpdate())
+                    {
+                        if (IsSelected(modelIndex) == true)
+                            Deselect(modelIndex);
+                        else
+                            Select(modelIndex);
+
+                        // As in a Windows list view, a Ctrl+click moves both anchors to the
+                        // clicked row, whether it selected or deselected it, so a following
+                        // Shift+click or Shift+arrow range starts there.
+                        AnchorIndex = modelIndex;
+                        RangeAnchorIndex = modelIndex;
+                    }
                 }
             }
             else if (toggle)
@@ -583,6 +712,7 @@ namespace Avalonia.Controls.Selection
             TreeDataGrid treeDataGrid,
             NavigationDirection direction,
             bool rangeModifier,
+            bool addRange,
             TreeDataGridRow? focused)
         {
             if (treeDataGrid.RowsPresenter is null || _source.Columns.Count == 0 || _source.Rows.Count == 0)
@@ -610,7 +740,7 @@ namespace Avalonia.Controls.Selection
             }
 
             if (newRowIndex != currentRowIndex)
-                UpdateSelection(treeDataGrid, newRowIndex, true, rangeModifier);
+                UpdateSelection(treeDataGrid, newRowIndex, true, rangeModifier, toggleModifier: addRange);
 
             if (newRowIndex != currentRowIndex)
             {

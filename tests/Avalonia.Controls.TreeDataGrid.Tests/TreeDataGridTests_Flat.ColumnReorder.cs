@@ -202,6 +202,119 @@ namespace Avalonia.Controls.TreeDataGridTests
                 Assert.True(columns.CanMove(1));
             }
 
+            [AvaloniaFact(Timeout = 10000)]
+            public void Escape_Cancels_A_Header_Drag()
+            {
+                var (target, window) = CreateReorderTarget(withAdornerLayer: true);
+                var layer = AdornerLayer.GetAdornerLayer(target)!;
+                var header = Header(target, 0);
+                var raised = 0;
+                target.ColumnReordered += (_, _) => ++raised;
+
+                // Drag column A's header over the right half of column C's header.
+                var start = HeaderPoint(target, window, 0, 10);
+                window.MouseDown(start, MouseButton.Left);
+                window.MouseMove(HeaderPoint(target, window, 0, 20), RawInputModifiers.LeftMouseButton);
+                window.MouseMove(HeaderPoint(target, window, 2, 25), RawInputModifiers.LeftMouseButton);
+
+                Assert.Equal(3, target.ColumnReorderInsertIndex);
+                Assert.Single(layer.Children.OfType<Canvas>());
+                Assert.Contains(":dragging", header.Classes);
+                Assert.True(header.IsPressed);
+
+                window.KeyPress(Key.Escape, RawInputModifiers.LeftMouseButton, PhysicalKey.Escape, null);
+                window.KeyRelease(Key.Escape, RawInputModifiers.LeftMouseButton, PhysicalKey.Escape, null);
+
+                Assert.Equal(-1, target.ColumnReorderInsertIndex);
+                Assert.Empty(layer.Children.OfType<Canvas>());
+                Assert.DoesNotContain(":dragging", header.Classes);
+                Assert.False(header.IsPressed);
+
+                // Moving on does not start the drag again, and releasing over the header it
+                // started on neither moves the column nor sorts.
+                window.MouseMove(start, RawInputModifiers.LeftMouseButton);
+                Assert.Equal(-1, target.ColumnReorderInsertIndex);
+                Assert.Empty(layer.Children.OfType<Canvas>());
+                window.MouseUp(start, MouseButton.Left);
+
+                Assert.Equal(new[] { "A", "B", "C" }, ColumnNames(target));
+                Assert.Equal(0, raised);
+                Assert.Equal(-1, target.ColumnReorderInsertIndex);
+                AssertNotSorted(target);
+            }
+
+            [AvaloniaFact(Timeout = 10000)]
+            public void A_Drag_After_A_Cancelled_Drag_Reorders()
+            {
+                var (target, window) = CreateReorderTarget();
+                var events = new List<TreeDataGridColumnReorderedEventArgs>();
+                target.ColumnReordered += (_, e) => events.Add(e);
+
+                var start = HeaderPoint(target, window, 0, 10);
+                window.MouseDown(start, MouseButton.Left);
+                window.MouseMove(HeaderPoint(target, window, 0, 20), RawInputModifiers.LeftMouseButton);
+                window.MouseMove(HeaderPoint(target, window, 2, 25), RawInputModifiers.LeftMouseButton);
+                window.KeyPress(Key.Escape, RawInputModifiers.LeftMouseButton, PhysicalKey.Escape, null);
+                window.KeyRelease(Key.Escape, RawInputModifiers.LeftMouseButton, PhysicalKey.Escape, null);
+                window.MouseUp(start, MouseButton.Left);
+
+                Drag(window, HeaderPoint(target, window, 0, 10), HeaderPoint(target, window, 2, 25));
+
+                Assert.Equal(new[] { "B", "C", "A" }, ColumnNames(target));
+                var e = Assert.Single(events);
+                Assert.Equal(0, e.OldIndex);
+                Assert.Equal(2, e.NewIndex);
+                Assert.Equal(-1, target.ColumnReorderInsertIndex);
+                AssertNotSorted(target);
+                Assert.DoesNotContain(":dragging", Header(target, 2).Classes);
+
+                // Escape after the drag has ended is not taken by the header.
+                var args = new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Escape };
+                window.RaiseEvent(args);
+                Assert.False(args.Handled);
+            }
+
+            [AvaloniaFact(Timeout = 10000)]
+            public void Escape_Is_Handled_Only_While_A_Header_Is_Dragged()
+            {
+                var (target, window) = CreateReorderTarget();
+
+                static bool RaiseEscape(TopLevel window)
+                {
+                    var args = new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Escape };
+                    window.RaiseEvent(args);
+                    return args.Handled;
+                }
+
+                // No drag: nothing takes Escape.
+                Assert.False(RaiseEscape(window));
+
+                // Pressed but not yet moved far enough to start a drag.
+                var start = HeaderPoint(target, window, 0, 10);
+                window.MouseDown(start, MouseButton.Left);
+                Assert.False(RaiseEscape(window));
+
+                // Dragging: Escape is taken, and ends the drag.
+                window.MouseMove(HeaderPoint(target, window, 0, 20), RawInputModifiers.LeftMouseButton);
+                window.MouseMove(HeaderPoint(target, window, 2, 25), RawInputModifiers.LeftMouseButton);
+                Assert.Equal(3, target.ColumnReorderInsertIndex);
+                Assert.True(RaiseEscape(window));
+                Assert.Equal(-1, target.ColumnReorderInsertIndex);
+
+                // The drag is over: a second Escape is not taken.
+                Assert.False(RaiseEscape(window));
+                window.MouseUp(start, MouseButton.Left);
+                Assert.False(RaiseEscape(window));
+                Assert.Equal(new[] { "A", "B", "C" }, ColumnNames(target));
+            }
+
+            private static TreeDataGridColumnHeader Header(TreeDataGrid target, int columnIndex)
+            {
+                return target.ColumnHeadersPresenter!.GetVisualChildren()
+                    .OfType<TreeDataGridColumnHeader>()
+                    .Single(h => h.IsVisible && h.ColumnIndex == columnIndex);
+            }
+
             private static (TreeDataGrid, TopLevel) CreateReorderTarget(bool withAdornerLayer = false)
             {
                 var (target, _) = CreateTarget(columns:

@@ -13,7 +13,7 @@ namespace Avalonia.Controls.Selection
     {
         private static readonly Point s_InvalidPoint = new(double.NegativeInfinity, double.NegativeInfinity);
         private readonly ITreeDataGridColumnSelectionModel _selectedColumns;
-        private readonly ITreeDataGridRowSelectionModel<TModel> _selectedRows;
+        private readonly TreeDataGridRowSelectionModel<TModel> _selectedRows;
         private readonly SelectedCellIndexes _selectedIndexes;
         private readonly ITreeDataGridSource<TModel> _source;
         private EventHandler<TreeDataGridCellSelectionChangedEventArgs>? _untypedSelectionChanged;
@@ -289,12 +289,9 @@ namespace Avalonia.Controls.Selection
 
             _selectedColumns.SelectedIndex = columnIndex;
             _selectedColumns.SelectRange(columnIndex, endColumnIndex);
-            _selectedRows.SelectedIndex = rowIndex;
+            _selectedRows.SelectedIndex = modelIndex;
 
-            for (var i = Math.Min(rowIndex, endRowIndex); i <= Math.Max(rowIndex, endRowIndex); ++i)
-            {
-                _selectedRows.Select(_source.Rows.RowIndexToModelIndex(i));
-            }
+            _selectedRows.SelectRows(Math.Min(rowIndex, endRowIndex), Math.Max(rowIndex, endRowIndex));
 
             _selectedRows.AnchorIndex = modelIndex;
             _rangeAnchor = (endColumnIndex, endRowIndex);
