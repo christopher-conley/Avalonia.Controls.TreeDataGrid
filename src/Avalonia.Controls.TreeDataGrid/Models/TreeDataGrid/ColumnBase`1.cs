@@ -1,6 +1,6 @@
 ﻿using System;
 using System.ComponentModel;
-using Avalonia.Utilities;
+using Avalonia.Controls.Utils;
 
 namespace Avalonia.Controls.Models.TreeDataGrid
 {

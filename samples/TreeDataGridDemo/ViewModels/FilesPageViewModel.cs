@@ -12,6 +12,7 @@ using Avalonia.Data.Converters;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform;
 using ReactiveUI;
+using ReactiveUI.Binding;
 using TreeDataGridDemo.Models;
 
 namespace TreeDataGridDemo.ViewModels

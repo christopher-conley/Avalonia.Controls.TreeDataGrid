@@ -6,7 +6,11 @@ using Avalonia.Collections;
 using Avalonia.Controls.Models.TreeDataGrid;
 using Avalonia.Controls.Primitives;
 using Avalonia.Controls.Selection;
+using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
+using Avalonia.Input;
+using Avalonia.Input.Raw;
+using Avalonia.Media;
 using Avalonia.Styling;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
@@ -401,7 +405,7 @@ namespace Avalonia.Controls.TreeDataGridTests
 
             source.Columns.Add(movedColumn);
 
-            var root = (TestWindow)target.GetVisualRoot()!;
+            var root = (TestWindow)TopLevel.GetTopLevel(target)!;
             root.UpdateLayout();
             Dispatcher.UIThread.RunJobs();
 
@@ -677,6 +681,112 @@ namespace Avalonia.Controls.TreeDataGridTests
                 items.RemoveAt(3);
 
                 Assert.Equal(-1, target.RowSelection.SelectedIndex);
+            }
+        }
+
+        public class RowDragDrop
+        {
+            [AvaloniaFact(Timeout = 10000)]
+            public void Dragging_A_Row_With_The_Mouse_Moves_It()
+            {
+                using var scope = BindInProcessDragSource();
+
+                var (target, items) = CreateTarget(itemCount: 10);
+                target.AutoDragDropRows = true;
+                var window = TopLevel.GetTopLevel(target)!;
+                DragInfo? dropped = null;
+                target.AddHandler(
+                    DragDrop.DropEvent,
+                    (_, e) => dropped = e.DataTransfer.TryGetValue(DragInfo.DataFormat),
+                    handledEventsToo: true);
+
+                MakeRowsHitTestable(window);
+
+                // Press on row 0 (which selects it) and move past the drag distance: the drag starts.
+                var start = GetPoint(target, window, rowIndex: 0, y: 2);
+                window.MouseDown(start, MouseButton.Left);
+                window.MouseMove(start + new Point(0, 6), RawInputModifiers.LeftMouseButton);
+
+                // Move over the lower half of row 3 and release: row 0 is dropped after row 3.
+                var drop = GetPoint(target, window, rowIndex: 3, y: 8);
+                window.MouseMove(drop, RawInputModifiers.LeftMouseButton);
+                window.MouseMove(drop, RawInputModifiers.LeftMouseButton);
+                window.MouseUp(drop, MouseButton.Left);
+
+                Assert.NotNull(dropped);
+                Assert.Same(target.Source, dropped.Source);
+                Assert.Equal(new[] { new IndexPath(0) }, dropped.Indexes);
+                Assert.Equal(new[] { 1, 2, 3, 0, 4, 5, 6, 7, 8, 9 }, items.Select(x => x.Id));
+            }
+
+            [AvaloniaFact(Timeout = 10000)]
+            public void Dropping_DragInfo_Moves_Rows_Only_From_The_Same_Source()
+            {
+                var (target, items) = CreateTarget(itemCount: 10);
+                target.AutoDragDropRows = true;
+                var window = TopLevel.GetTopLevel(target)!;
+                MakeRowsHitTestable(window);
+                var drop = GetPoint(target, window, rowIndex: 3, y: 8);
+
+                var otherSource = new FlatTreeDataGridSource<Model>(new AvaloniaList<Model>(items));
+                DropOn(window, drop, new DragInfo(otherSource, new[] { new IndexPath(0) }));
+                Assert.Equal(Enumerable.Range(0, 10), items.Select(x => x.Id));
+
+                DropOn(window, drop, new DragInfo(target.Source!, new[] { new IndexPath(0) }));
+                Assert.Equal(new[] { 1, 2, 3, 0, 4, 5, 6, 7, 8, 9 }, items.Select(x => x.Id));
+            }
+
+            private static void DropOn(TopLevel window, Point point, DragInfo info)
+            {
+                using var data = new DataTransfer();
+                data.Add(DataTransferItem.Create(DragInfo.DataFormat, info));
+                window.DragDrop(point, RawDragEventType.DragEnter, data, DragDropEffects.Move);
+                window.DragDrop(point, RawDragEventType.DragOver, data, DragDropEffects.Move);
+                window.DragDrop(point, RawDragEventType.Drop, data, DragDropEffects.Move);
+            }
+
+            // The test templates draw no backgrounds, so nothing in a row is hit-testable
+            // until its cells presenter gets one.
+            private static void MakeRowsHitTestable(TopLevel window)
+            {
+                window.Styles.Add(new Style(x => x.OfType<TreeDataGridCellsPresenter>())
+                {
+                    Setters = { new Setter(TreeDataGridCellsPresenter.BackgroundProperty, Brushes.Transparent) }
+                });
+                window.UpdateLayout();
+            }
+
+            private static Point GetPoint(TreeDataGrid target, TopLevel window, int rowIndex, double y)
+            {
+                var row = target.RowsPresenter!
+                    .GetVisualChildren()
+                    .Cast<TreeDataGridRow>()
+                    .Single(x => x.RowIndex == rowIndex);
+                return row.TranslatePoint(new Point(2, y), window)!.Value;
+            }
+
+            // The headless platform registers no drag source, and Avalonia 12's reference assemblies
+            // hide both IPlatformDragSource and AvaloniaLocator's members, so bind the in-process
+            // drag source Avalonia itself uses (it turns the headless window's mouse input into
+            // DragEnter/DragOver/Drop) by reflection, in a locator scope that ends with the test.
+            private static IDisposable BindInProcessDragSource()
+            {
+                var serviceType = typeof(DragDrop).Assembly
+                    .GetType("Avalonia.Input.Platform.IPlatformDragSource", throwOnError: true)!;
+                var implementation = Activator.CreateInstance(typeof(Window).Assembly
+                    .GetType("Avalonia.Platform.InProcessDragSource", throwOnError: true)!)!;
+                var locatorType = typeof(AvaloniaLocator);
+                var scope = (IDisposable)locatorType.GetMethod("EnterScope")!.Invoke(null, null)!;
+                var locator = locatorType.GetProperty("CurrentMutable")!.GetValue(null)!;
+                var registration = locatorType
+                    .GetMethod("Bind")!
+                    .MakeGenericMethod(serviceType)
+                    .Invoke(locator, null)!;
+                registration.GetType()
+                    .GetMethod("ToConstant")!
+                    .MakeGenericMethod(serviceType)
+                    .Invoke(registration, new[] { implementation });
+                return scope;
             }
         }
 

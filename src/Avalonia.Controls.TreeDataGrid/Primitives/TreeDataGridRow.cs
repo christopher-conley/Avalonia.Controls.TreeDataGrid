@@ -40,6 +40,7 @@ namespace Avalonia.Controls.Primitives
         private bool _isSelected;
         private IRows? _rows;
         private Point _mouseDownPosition = s_InvalidPoint;
+        private PointerPressedEventArgs? _mouseDownEventArgs;
         private TreeDataGrid? _treeDataGrid;
 
         public IColumns? Columns
@@ -146,6 +147,7 @@ namespace Avalonia.Controls.Primitives
         {
             base.OnPointerPressed(e);
             _mouseDownPosition = !e.Handled ? e.GetPosition(this) : s_InvalidPoint;
+            _mouseDownEventArgs = !e.Handled ? e : null;
         }
 
         protected override void OnPointerMoved(PointerEventArgs e)
@@ -165,26 +167,32 @@ namespace Avalonia.Controls.Primitives
             if (!pointerSupportsDrag ||
                 e.Handled ||
                 Math.Abs(delta.X) < DragDistance && Math.Abs(delta.Y) < DragDistance ||
-                _mouseDownPosition == s_InvalidPoint)
+                _mouseDownPosition == s_InvalidPoint ||
+                _mouseDownEventArgs is null)
                 return;
 
+            // Avalonia 12 starts a drag from the event that pressed the pointer.
+            var trigger = _mouseDownEventArgs;
             _mouseDownPosition = s_InvalidPoint;
+            _mouseDownEventArgs = null;
 
             var presenter = Parent as TreeDataGridRowsPresenter;
             var owner = presenter?.TemplatedParent as TreeDataGrid;
-            owner?.RaiseRowDragStarted(e);
+            owner?.RaiseRowDragStarted(trigger);
         }
 
         protected override void OnPointerReleased(PointerReleasedEventArgs e)
         {
             base.OnPointerReleased(e);
             _mouseDownPosition = s_InvalidPoint;
+            _mouseDownEventArgs = null;
         }
 
         protected override void OnPointerCaptureLost(PointerCaptureLostEventArgs e)
         {
             base.OnPointerCaptureLost(e);
             _mouseDownPosition = s_InvalidPoint;
+            _mouseDownEventArgs = null;
         }
 
         protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
