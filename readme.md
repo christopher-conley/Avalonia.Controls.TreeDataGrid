@@ -1,3 +1,68 @@
+# Avalonia `TreeDataGrid`, maintained for Avalonia 12
+
+This is a maintained(ish) fork of the MIT-licensed `TreeDataGrid` control for [Avalonia](https://github.com/AvaloniaUI/Avalonia).
+The upstream repository was archived in 2025 and the control continued as a commercial component; this fork keeps the
+open-source version alive, ported to Avalonia 12, with fixes and the features a file-manager style list needs.
+
+- **Status:** actively maintained(ish). The default branch is `avalonia-12`; `master` is upstream's last state. I'll try to keep this up-to-date, but it is not a huge focus for me. If someone else wants to take it, please do.
+- **Targets:** Avalonia 12.2.1 or later, `net8.0` and `net10.0`.
+- **License:** MIT, as upstream (see [licence.md](licence.md)).
+
+## Using it
+
+There is no NuGet package of this fork yet (the `Avalonia.Controls.TreeDataGrid` package id on nuget.org belongs to
+AvaloniaUI, and its newer versions are the commercial ones). Reference the project instead, for example as a git
+submodule:
+
+```xml
+<ProjectReference Include="external/Avalonia.Controls.TreeDataGrid/src/Avalonia.Controls.TreeDataGrid/Avalonia.Controls.TreeDataGrid.csproj" />
+```
+
+The namespace stays `Avalonia.Controls`, so it is a drop-in replacement for upstream 11.x apart from the changes below.
+The [docs](#getting-started) still apply; where installation says to add the NuGet package, use the project reference.
+
+## Changes from upstream
+
+### Avalonia 12 port
+- Builds against Avalonia 12 (focus, platform-settings and drag-and-drop API changes).
+- Row drag-and-drop uses Avalonia 12's `DataTransfer` API. `DragInfo.DataFormat` is now a `DataFormat<DragInfo>`
+  (an in-process format) instead of a string constant.
+- Tests run on xunit v3 with Avalonia's headless platform, on both target frameworks.
+
+### New features
+- **Select all:** `SelectAll()` on the row selection model (and `ITreeDataGridRowSelectionModel`), and Ctrl+A
+  (Cmd+A on macOS) when multiple selection is allowed.
+- **Ctrl+Home / Ctrl+End** move to the first / last row; with Shift they extend the selection.
+- **Reorder columns by dragging a header:** `CanUserReorderColumns` (default `true`), a `ColumnReordered` event to
+  persist the order, and `ColumnList<TModel>.Move`. Escape cancels a drag in progress. Works when the source's columns
+  are a `ColumnList`.
+- **Hide and show columns at runtime:** `IsVisible` on columns (`ColumnBase<TModel>`; a default member on `IColumn`).
+  A hidden column takes no space, is skipped by keyboard navigation and comes back at its previous width.
+
+### Behavior changes (they follow Windows file-list conventions)
+- Multiple selection is the default (`SingleSelect` defaults to `false`).
+- Ctrl+click moves the range anchor to the clicked row, so a following Shift range starts there.
+- Ctrl+Shift+click and Ctrl+Shift with Home/End, arrows or PageUp/PageDown add the range to the selection instead
+  of replacing it.
+- Shift+PageUp / Shift+PageDown extend the selection.
+
+### Fixes and performance
+- Shift ranges are selected as ranges instead of row by row (Shift+Ctrl+End on 100,000 rows: from about 87 ms to
+  about 2 ms), including sorted and hierarchical sources.
+- The cell selection model's range selection used a row index where a model index was needed (wrong rows on sorted
+  sources).
+- The sorted column is remembered by column rather than by header control, so sorting survives column reordering.
+
+### Known limitations
+- If a column is hidden while one of its cells has keyboard focus, that cell stays drawn until focus moves.
+
+---
+
+# Original README (upstream, archived)
+
+The text below is upstream's README as of its last commit, kept for reference. The notice at its top describes the
+upstream repository, not this fork.
+
 > [!IMPORTANT]  
 > # Important Notice: Repository Archived
 > 
