@@ -19,7 +19,7 @@ using Enumerable = System.Linq.Enumerable;
 
 namespace Avalonia.Controls.TreeDataGridTests
 {
-    public class TreeDataGridTests_Flat
+    public partial class TreeDataGridTests_Flat
     {
         [AvaloniaFact(Timeout = 10000)]
         public void Should_Display_Initial_Rows_And_Cells()

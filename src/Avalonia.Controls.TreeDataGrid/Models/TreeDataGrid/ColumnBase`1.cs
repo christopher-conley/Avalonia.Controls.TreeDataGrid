@@ -17,6 +17,7 @@ namespace Avalonia.Controls.Models.TreeDataGrid
         private bool _starWidthWasConstrained;
         private object? _header;
         private ListSortDirection? _sortDirection;
+        private bool _isVisible = true;
 
         /// <summary>
         /// Initializes a new instance of the <see cref="ColumnBase{TModel, TValue}"/> class.
@@ -69,6 +70,20 @@ namespace Avalonia.Controls.Models.TreeDataGrid
         /// <summary>
         /// Gets the column options.
         /// </summary>
+        /// <summary>
+        /// Gets or sets a value indicating whether the column is shown.
+        /// </summary>
+        /// <remarks>
+        /// A hidden column stays in its column list, at its index, but takes no width and has no
+        /// header or cells realized. Its width is kept, so it comes back at the same width when it
+        /// is shown again. Sorting by a hidden column still works.
+        /// </remarks>
+        public bool IsVisible
+        {
+            get => _isVisible;
+            set => RaiseAndSetIfChanged(ref _isVisible, value);
+        }
+
         public ColumnOptions<TModel> Options { get; }
 
         /// <summary>

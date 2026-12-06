@@ -71,11 +71,25 @@ namespace Avalonia.Controls.Selection
             if (sender.RowsPresenter is null)
                 return;
 
+            if (!e.Handled && IsSelectAllGesture(sender, e))
+            {
+                if (!SingleSelect && _source.Rows.Count > 0 && !sender.QueryCancelSelection())
+                {
+                    SelectAll();
+                    e.Handled = true;
+                }
+
+                return;
+            }
+
             if (!e.Handled)
             {
                 var direction = e.Key.ToNavigationDirection();
                 var ctrl = e.KeyModifiers.HasFlag(KeyModifiers.Control);
                 var shift = e.KeyModifiers.HasFlag(KeyModifiers.Shift);
+
+                // Ctrl+Home and Ctrl+End go to the first and last row, as Home and End do.
+                var firstOrLast = direction is NavigationDirection.First or NavigationDirection.Last;
 
                 if (direction.HasValue)
                 {
@@ -90,7 +104,7 @@ namespace Avalonia.Controls.Selection
                         e.Handled = TryKeyExpandCollapse(sender, direction.Value, anchor);
                     }
 
-                    if (!e.Handled && (!ctrl || shift))
+                    if (!e.Handled && (!ctrl || shift || firstOrLast))
                     {
                         e.Handled = MoveSelection(sender, direction.Value, shift, anchor);
                     }
@@ -112,6 +126,69 @@ namespace Avalonia.Controls.Selection
                     }
                 }
             }
+        }
+
+        /// <summary>
+        /// Selects every row.
+        /// </summary>
+        /// <remarks>
+        /// Has no effect when <see cref="TreeSelectionModelBase{T}.SingleSelect"/> is true. With a
+        /// flat source every item is selected; with a hierarchical source every row currently shown
+        /// (the root items and the children of expanded rows) is selected, and the selection of the
+        /// children of collapsed rows is kept as it is.
+        /// </remarks>
+        public void SelectAll()
+        {
+            if (SingleSelect)
+                return;
+
+            var rows = _source.Rows;
+            var rowCount = rows.Count;
+
+            if (rowCount == 0)
+                return;
+
+            using var update = BatchUpdate();
+
+            if (_source is not HierarchicalTreeDataGridSource<TModel>)
+            {
+                // A flat source shows every item as a row, so (whatever the sort order) the rows are
+                // the root items 0 to Count - 1.
+                SelectRange(default, 0, rowCount - 1);
+                return;
+            }
+
+            // Collect the shown rows into ranges of siblings: each run of consecutive sibling
+            // indexes is selected as one range.
+            var parent = default(IndexPath);
+            var begin = -1;
+            var end = -1;
+
+            for (var i = 0; i < rowCount; ++i)
+            {
+                var modelIndex = rows.RowIndexToModelIndex(i);
+
+                if (modelIndex == default)
+                    continue;
+
+                var itemParent = modelIndex[..^1];
+                var itemIndex = modelIndex[^1];
+
+                if (begin >= 0 && itemIndex == end + 1 && itemParent == parent)
+                {
+                    end = itemIndex;
+                    continue;
+                }
+
+                if (begin >= 0)
+                    SelectRange(parent, begin, end);
+
+                parent = itemParent;
+                begin = end = itemIndex;
+            }
+
+            if (begin >= 0)
+                SelectRange(parent, begin, end);
         }
 
         protected void HandleTextInput(string? text, TreeDataGrid treeDataGrid, int selectedRowIndex)
@@ -545,6 +622,22 @@ namespace Avalonia.Controls.Selection
             {
                 return false;
             }
+        }
+
+        private static bool IsSelectAllGesture(TreeDataGrid sender, KeyEventArgs e)
+        {
+            // The platform's Select All gestures are built from its command modifier (Ctrl, or Cmd
+            // on macOS).
+            if (sender.GetPlatformSettings()?.HotkeyConfiguration is { } hotkeys)
+            {
+                foreach (var gesture in hotkeys.SelectAll)
+                {
+                    if (gesture.Matches(e))
+                        return true;
+                }
+            }
+
+            return false;
         }
 
         private static void FocusRow(TreeDataGrid owner, Control? control)

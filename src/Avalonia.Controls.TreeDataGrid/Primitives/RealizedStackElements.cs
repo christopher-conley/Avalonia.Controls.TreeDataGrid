@@ -50,10 +50,10 @@ namespace Avalonia.Controls.Primitives
         /// Adds a newly realized element to the collection.
         /// </summary>
         /// <param name="index">The index of the element.</param>
-        /// <param name="element">The element.</param>
+        /// <param name="element">The element, or null for an item that is not shown.</param>
         /// <param name="u">The position of the elemnt on the primary axis.</param>
         /// <param name="sizeU">The size of the element on the primary axis.</param>
-        public void Add(int index, Control element, double u, double sizeU)
+        public void Add(int index, Control? element, double u, double sizeU)
         {
             if (index < 0)
                 throw new ArgumentOutOfRangeException(nameof(index));
@@ -83,6 +83,22 @@ namespace Avalonia.Controls.Primitives
             else
             {
                 throw new NotSupportedException("Can only add items to the beginning or end of realized elements.");
+            }
+        }
+
+        /// <summary>
+        /// Recycles the element at the specified index, if realized, leaving an empty slot.
+        /// </summary>
+        /// <param name="index">The index in the source collection of the element to recycle.</param>
+        /// <param name="recycleElement">A method used to recycle the element.</param>
+        public void RecycleElement(int index, Action<Control, int> recycleElement)
+        {
+            var i = index - FirstIndex;
+
+            if (_elements is not null && i >= 0 && i < _elements.Count && _elements[i] is { } element)
+            {
+                _elements[i] = null;
+                recycleElement(element, index);
             }
         }
 

@@ -12,7 +12,7 @@ namespace Avalonia.Controls.Selection
     {
         private readonly TreeSelectionNode<T> _root;
         private int _count;
-        private bool _singleSelect = true;
+        private bool _singleSelect;
         private IndexPath _anchorIndex;
         private IndexPath _rangeAnchorIndex;
         private IndexPath _selectedIndex;
@@ -199,6 +199,51 @@ namespace Avalonia.Controls.Selection
         }
 
         public void Select(IndexPath index) => Select(index, updateRangeAnchorIndex: false);
+
+        /// <summary>
+        /// Selects a contiguous range of sibling items.
+        /// </summary>
+        /// <param name="parent">The index of the parent of the items, or an empty path for root items.</param>
+        /// <param name="begin">The index of the first item within <paramref name="parent"/>.</param>
+        /// <param name="end">The index of the last item within <paramref name="parent"/> (inclusive).</param>
+        /// <remarks>
+        /// The range is recorded as a range rather than item by item, so selecting many items costs
+        /// about as much as selecting one. Has no effect in single selection mode. The caller must
+        /// ensure that the range is within the parent's items.
+        /// </remarks>
+        protected void SelectRange(IndexPath parent, int begin, int end)
+        {
+            if (SingleSelect || begin < 0 || end < begin)
+                return;
+
+            using var update = BatchUpdate();
+            var o = update.Operation;
+            var range = new IndexRange(begin, end);
+
+            // Anything in the range that was about to be deselected stays selected.
+            o.DeselectedRanges?.Remove(parent, range);
+
+            // Only the items not already selected are added: the selected count is updated from the
+            // number of indexes in the operation's ranges.
+            var toAdd = new List<IndexRange> { range };
+
+            if (GetNode(parent) is { } node && node.Ranges.Count > 0)
+                IndexRange.Remove(toAdd, node.Ranges);
+
+            if (toAdd.Count > 0)
+            {
+                o.SelectedRanges ??= new();
+                foreach (var r in toAdd)
+                    o.SelectedRanges.Add(parent, r);
+            }
+
+            var first = parent.Append(begin);
+
+            if (o.SelectedIndex == default)
+                o.SelectedIndex = first;
+            if (o.AnchorIndex == default)
+                o.AnchorIndex = first;
+        }
 
         protected internal abstract IEnumerable<T>? GetChildren(T node);
         

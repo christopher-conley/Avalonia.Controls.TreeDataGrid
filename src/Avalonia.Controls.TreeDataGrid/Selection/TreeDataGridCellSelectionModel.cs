@@ -28,6 +28,10 @@ namespace Avalonia.Controls.Selection
             _source = source;
             _selectedColumns = new TreeDataGridColumnSelectionModel(source.Columns);
             _selectedRows = new TreeDataGridRowSelectionModel<TModel>(source);
+
+            // The column selection is an Avalonia SelectionModel, which defaults to single
+            // selection; make it follow the rows' default (multiple selection).
+            _selectedColumns.SingleSelect = _selectedRows.SingleSelect;
             _selectedColumns.SelectionChanged += OnSelectedColumnsSelectionChanged;
             _selectedRows.SelectionChanged += OnSelectedRowsSelectionChanged;
             _selectedIndexes = new(_selectedColumns, _selectedRows);
@@ -122,6 +126,23 @@ namespace Avalonia.Controls.Selection
 
             var anchor = shift ? _rangeAnchor : GetAnchor();
             var columnIndex = Math.Clamp(anchor.x + x, 0, sender.Columns.Count - 1);
+
+            // Skip hidden columns; if there is no shown column in that direction, stay put.
+            if (x != 0)
+            {
+                while (columnIndex != anchor.x && !sender.Columns[columnIndex].IsVisible)
+                {
+                    var next = columnIndex + x;
+
+                    if (next < 0 || next >= sender.Columns.Count)
+                    {
+                        columnIndex = Math.Clamp(anchor.x, 0, sender.Columns.Count - 1);
+                        break;
+                    }
+
+                    columnIndex = next;
+                }
+            }
             var rowIndex = Math.Clamp(anchor.y + y, 0, sender.Rows.Count - 1);
 
             if (!shift)

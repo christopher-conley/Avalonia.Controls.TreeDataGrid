@@ -1462,7 +1462,7 @@ namespace Avalonia.Controls.TreeDataGridTests
 
         private static TestTreeSelectionModel CreateTarget(AvaloniaList<Node>? data = null)
         {
-            return new TestTreeSelectionModel(data ?? CreateData());
+            return new TestTreeSelectionModel(data ?? CreateData()) { SingleSelect = true };
         }
 
         private class Node

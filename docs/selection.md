@@ -35,7 +35,7 @@ Consider the following data source:
 
 Row selection is the default and is exposed via the `RowSelection` property on the `FlatTreeDataGridSource<TModel>` and `HierarchicalTreeDataGridSource<TModel>` classes when enabled. Row selection is stored in an instance of the `TreeDataGridRowSelectionModel<TModel>` class.
 
-By default is single selection. To enable multiple selection set the the `SingleSelect` property to `false`, e.g.:
+Multiple selection is the default. To allow only one selected row set the `SingleSelect` property to `true`, e.g.:
 
 ```csharp
 Source = new FlatTreeDataGridSource<Person>(_people)
@@ -48,7 +48,7 @@ Source = new FlatTreeDataGridSource<Person>(_people)
     },
 };
 
-Source.RowSelection!.SingleSelect = false;
+Source.RowSelection!.SingleSelect = true;
 ```
 
 The properties on `ITreeDataGridRowSelectionModel<TModel>` can be used to manipulate the selection, e.g.:
@@ -62,6 +62,8 @@ Or
 ```csharp
 Source.RowSelection!.SelectedIndex = new IndexPath(0, 1);
 ```
+
+`SelectAll()` selects every row (in a hierarchical source, every row currently shown); the user can do the same with the platform's Select All gesture (Ctrl+A, or Cmd+A on macOS). Both do nothing when `SingleSelect` is `true`.
 
 ## Cell Selection
 
@@ -81,10 +83,10 @@ Source = new FlatTreeDataGridSource<Person>(_people)
 Source.Selection = new TreeDataGridCellSelectionModel<Person>(Source);
 ```
 
-Or for multiple cell selection:
+Or for single cell selection:
 
 ```csharp
-Source.Selection = new TreeDataGridCellSelectionModel<Person>(Source) { SingleSelect = false };
+Source.Selection = new TreeDataGridCellSelectionModel<Person>(Source) { SingleSelect = true };
 ```
 
 Cell selection is is exposed via the `CellSelection` property on the `FlatTreeDataGridSource<TModel>` and `HierarchicalTreeDataGridSource<TModel>` classes when enabled.

@@ -1,5 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Collections.Specialized;
+using System.ComponentModel;
 using Avalonia.Controls.Utils;
 
 namespace Avalonia.Controls.Models.TreeDataGrid
@@ -7,10 +9,16 @@ namespace Avalonia.Controls.Models.TreeDataGrid
     /// <summary>
     /// An implementation of <see cref="IColumns"/> that stores its columns in a list.
     /// </summary>
-    public class ColumnList<TModel> : NotifyingListBase<IColumn<TModel>>, IColumns
+    public class ColumnList<TModel> : NotifyingListBase<IColumn<TModel>>, IColumns, IReorderableColumns
     {
+        private readonly List<IColumn<TModel>> _observedColumns = new();
         private bool _initialized;
         private double _viewportWidth;
+
+        public ColumnList()
+        {
+            CollectionChanged += OnCollectionChanged;
+        }
 
         public event EventHandler? LayoutInvalidated;
 
@@ -24,6 +32,10 @@ namespace Avalonia.Controls.Models.TreeDataGrid
         {
             var column = (IUpdateColumnLayout)this[columnIndex];
             _initialized = true;
+
+            if (!column.IsVisible)
+                return new Size(0, size.Height);
+
             return new Size(column.CellMeasured(size.Width, rowIndex), size.Height);
         }
 
@@ -34,6 +46,11 @@ namespace Avalonia.Controls.Models.TreeDataGrid
             for (var i = 0; i < Count; ++i)
             {
                 var column = this[i];
+
+                // Hidden columns take no width.
+                if (!column.IsVisible)
+                    continue;
+
                 var end = start + column.ActualWidth;
                 if (x >= start && x < end)
                     return (i, start);
@@ -55,6 +72,9 @@ namespace Avalonia.Controls.Models.TreeDataGrid
             for (var i = 0; i < Count; ++i)
             {
                 var column = (IUpdateColumnLayout)this[i];
+
+                if (!column.IsVisible)
+                    continue;
 
                 if (column.Width.IsStar)
                 {
@@ -88,6 +108,25 @@ namespace Avalonia.Controls.Models.TreeDataGrid
 
         public void CommitActualWidths() => UpdateColumnSizes();
 
+        /// <summary>
+        /// Moves a column to a new index in the list.
+        /// </summary>
+        /// <param name="oldIndex">The index of the column to move.</param>
+        /// <param name="newIndex">The index the column has after the move.</param>
+        public void Move(int oldIndex, int newIndex)
+        {
+            if (oldIndex < 0 || oldIndex >= Count)
+                throw new ArgumentOutOfRangeException(nameof(oldIndex));
+            if (newIndex < 0 || newIndex >= Count)
+                throw new ArgumentOutOfRangeException(nameof(newIndex));
+            if (oldIndex != newIndex)
+                MoveItem(oldIndex, newIndex);
+        }
+
+        // An expander column cannot be moved: a hierarchical source refuses it.
+        bool IReorderableColumns.CanMove(int index) =>
+            index >= 0 && index < Count && this[index] is not IExpanderColumn<TModel>;
+
         public void SetColumnWidth(int columnIndex, GridLength width)
         {
             var column = this[columnIndex];
@@ -120,10 +159,14 @@ namespace Avalonia.Controls.Models.TreeDataGrid
             var invalidated = false;
 
             // First commit the actual width for all non-star width columns and get a total of the
-            // number of stars for star width columns.
+            // number of stars for star width columns. Hidden columns take no space and keep their
+            // actual width for when they are shown again.
             for (var i = 0; i < Count; ++i)
             {
                 var column = (IUpdateColumnLayout)this[i];
+
+                if (!column.IsVisible)
+                    continue;
 
                 if (!column.Width.IsStar)
                 {
@@ -147,7 +190,7 @@ namespace Avalonia.Controls.Models.TreeDataGrid
                 {
                     var column = (IUpdateColumnLayout)this[i];
 
-                    if (column.Width.IsStar)
+                    if (column.IsVisible && column.Width.IsStar)
                     {
                         column.CalculateStarWidth(availableSpace, totalStars);
                         used += NotNaN(column.ActualWidth);
@@ -164,7 +207,7 @@ namespace Avalonia.Controls.Models.TreeDataGrid
                     {
                         var column = (IUpdateColumnLayout)this[i];
 
-                        if (column.StarWidthWasConstrained)
+                        if (column.IsVisible && column.StarWidthWasConstrained)
                         {
                             availableSpace -= column.ActualWidth;
                             totalStars -= column.Width.Value;
@@ -174,7 +217,7 @@ namespace Avalonia.Controls.Models.TreeDataGrid
                     for (var i = 0; i < Count; ++i)
                     {
                         var column = (IUpdateColumnLayout)this[i];
-                        if (column.Width.IsStar && !column.StarWidthWasConstrained)
+                        if (column.IsVisible && column.Width.IsStar && !column.StarWidthWasConstrained)
                             column.CalculateStarWidth(availableSpace, totalStars);
                     }
                 }
@@ -184,7 +227,7 @@ namespace Avalonia.Controls.Models.TreeDataGrid
                 {
                     var column = (IUpdateColumnLayout)this[i];
 
-                    if (column.Width.IsStar)
+                    if (column.IsVisible && column.Width.IsStar)
                     {
                         invalidated |= column.CommitActualWidth();
                     }
@@ -193,6 +236,32 @@ namespace Avalonia.Controls.Models.TreeDataGrid
 
             if (invalidated)
                 LayoutInvalidated?.Invoke(this, EventArgs.Empty);
+        }
+
+        private void OnCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
+        {
+            // Watch every column in the list for IsVisible changes. Column lists are short, so
+            // re-subscribing on every change is simpler than tracking each kind of change.
+            foreach (var column in _observedColumns)
+                column.PropertyChanged -= OnColumnPropertyChanged;
+
+            _observedColumns.Clear();
+
+            foreach (var column in this)
+            {
+                column.PropertyChanged += OnColumnPropertyChanged;
+                _observedColumns.Add(column);
+            }
+        }
+
+        private void OnColumnPropertyChanged(object? sender, PropertyChangedEventArgs e)
+        {
+            if (e.PropertyName == nameof(IColumn.IsVisible))
+            {
+                if (_initialized)
+                    UpdateColumnSizes();
+                LayoutInvalidated?.Invoke(this, EventArgs.Empty);
+            }
         }
 
         private static double NotNaN(double v) => double.IsNaN(v) ? 0 : v;

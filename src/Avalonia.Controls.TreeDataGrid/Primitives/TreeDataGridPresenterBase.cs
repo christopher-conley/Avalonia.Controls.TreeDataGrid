@@ -94,7 +94,8 @@ namespace Avalonia.Controls.Primitives
         {
             var items = Items;
 
-            if (_isInLayout || items is null || index < 0 || index >= items.Count || _realizedElements is null)
+            if (_isInLayout || items is null || index < 0 || index >= items.Count || _realizedElements is null ||
+                IsItemHidden(index))
                 return null;
 
             if (GetRealizedElement(index) is Control element)
@@ -270,6 +271,26 @@ namespace Avalonia.Controls.Primitives
             return _elementFactory!.GetOrCreateElement(data, parent);
         }
 
+        /// <summary>
+        /// Gets a value indicating whether the item at the specified index is hidden.
+        /// </summary>
+        /// <param name="index">The index of the item.</param>
+        /// <remarks>
+        /// A hidden item keeps its index but has no element realized for it and takes no space.
+        /// </remarks>
+        protected virtual bool IsItemHidden(int index) => false;
+
+        /// <summary>
+        /// Estimates the total size on the primary axis of a run of items that are not realized.
+        /// </summary>
+        /// <param name="startIndex">The index of the first item.</param>
+        /// <param name="count">The number of items.</param>
+        /// <param name="estimatedElementSizeU">The estimated size of one element.</param>
+        protected virtual double EstimateSizeU(int startIndex, int count, double estimatedElementSizeU)
+        {
+            return count * estimatedElementSizeU;
+        }
+
         protected virtual (int index, double position) GetElementAt(double position) => (-1, -1);
         protected virtual double GetElementPosition(int index) => -1;
         protected abstract void RealizeElement(Control element, TItem item, int index);
@@ -329,7 +350,9 @@ namespace Avalonia.Controls.Primitives
 
                     for (var i = 0; i < count; ++i)
                     {
-                        var e = _measureElements.Elements[i]!;
+                        if (_measureElements.Elements[i] is not { } e)
+                            continue;
+
                         var previous = LayoutInformation.GetPreviousMeasureConstraint(e)!.Value;
 
                         if (HasInfinity(previous))
@@ -507,6 +530,13 @@ namespace Avalonia.Controls.Primitives
             // Start at the anchor element and move forwards, realizing elements.
             do
             {
+                if (IsItemHidden(index))
+                {
+                    AddHiddenItem(index, u);
+                    ++index;
+                    continue;
+                }
+
                 var e = GetOrCreateElement(items, index);
                 var constraint = GetInitialConstraint(e, index, availableSize);
                 var slot = MeasureElement(index, e, constraint);
@@ -534,6 +564,13 @@ namespace Avalonia.Controls.Primitives
 
             while (u > viewport.viewportUStart && index >= 0)
             {
+                if (IsItemHidden(index))
+                {
+                    AddHiddenItem(index, u);
+                    --index;
+                    continue;
+                }
+
                 var e = GetOrCreateElement(items, index);
                 var constraint = GetInitialConstraint(e, index, availableSize);
                 var slot = MeasureElement(index, e, constraint);
@@ -551,6 +588,14 @@ namespace Avalonia.Controls.Primitives
             _realizedElements.RecycleElementsBefore(index + 1, _recycleElement);
         }
 
+        private void AddHiddenItem(int index, double u)
+        {
+            // Recycle any element realized for the item before it was hidden, and record an
+            // empty slot of no size so that the indexes of the realized elements stay contiguous.
+            _realizedElements!.RecycleElement(index, _recycleElement);
+            _measureElements!.Add(index, null, u, 0);
+        }
+
         private Size CalculateDesiredSize(Orientation orientation, int itemCount, in MeasureViewport viewport)
         {
             var sizeU = 0.0;
@@ -559,7 +604,8 @@ namespace Avalonia.Controls.Primitives
             if (viewport.lastIndex >= 0)
             {
                 var remaining = itemCount - viewport.lastIndex - 1;
-                sizeU = viewport.realizedEndU + (remaining * EstimateElementSizeU());
+                sizeU = viewport.realizedEndU +
+                    (remaining > 0 ? EstimateSizeU(viewport.lastIndex + 1, remaining, EstimateElementSizeU()) : 0);
             }
 
             return orientation == Orientation.Horizontal ? new(sizeU, sizeV) : new(sizeV, sizeU);

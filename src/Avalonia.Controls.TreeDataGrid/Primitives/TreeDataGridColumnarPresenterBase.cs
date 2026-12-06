@@ -17,6 +17,31 @@ namespace Avalonia.Controls.Primitives
     {
         protected IColumns? Columns => Items as IColumns;
 
+        protected override bool IsItemHidden(int index)
+        {
+            return Columns is { } columns && index >= 0 && index < columns.Count && !columns[index].IsVisible;
+        }
+
+        protected override double EstimateSizeU(int startIndex, int count, double estimatedElementSizeU)
+        {
+            if (Columns is not { } columns)
+                return base.EstimateSizeU(startIndex, count, estimatedElementSizeU);
+
+            // Hidden columns take no width; columns that have been laid out have a known width.
+            var result = 0.0;
+            var end = Math.Min(startIndex + count, columns.Count);
+
+            for (var i = startIndex; i < end; ++i)
+            {
+                var column = columns[i];
+
+                if (column.IsVisible)
+                    result += double.IsNaN(column.ActualWidth) ? estimatedElementSizeU : column.ActualWidth;
+            }
+
+            return result;
+        }
+
         protected sealed override Size GetInitialConstraint(Control element, int index, Size availableSize)
         {
             var column = (IUpdateColumnLayout)Columns![index];

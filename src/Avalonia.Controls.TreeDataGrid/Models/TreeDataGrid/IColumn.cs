@@ -26,6 +26,17 @@ namespace Avalonia.Controls.Models.TreeDataGrid
         object? Header { get; }
 
         /// <summary>
+        /// Gets a value indicating whether the column is shown.
+        /// </summary>
+        /// <remarks>
+        /// A hidden column stays in its column list, at its index, but takes no width and has no
+        /// header or cells realized. Its <see cref="Width"/> and <see cref="ActualWidth"/> are kept,
+        /// so it comes back at the same width when it is shown again. Columns that do not override
+        /// this are always shown.
+        /// </remarks>
+        bool IsVisible => true;
+
+        /// <summary>
         /// Gets the width of the column.
         /// </summary>
         /// <remarks>

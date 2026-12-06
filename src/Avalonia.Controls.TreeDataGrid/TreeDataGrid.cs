@@ -20,6 +20,9 @@ namespace Avalonia.Controls
         public static readonly StyledProperty<bool> AutoDragDropRowsProperty =
             AvaloniaProperty.Register<TreeDataGrid, bool>(nameof(AutoDragDropRows));
 
+        public static readonly StyledProperty<bool> CanUserReorderColumnsProperty =
+            AvaloniaProperty.Register<TreeDataGrid, bool>(nameof(CanUserReorderColumns), true);
+
         public static readonly StyledProperty<bool> CanUserResizeColumnsProperty =
             AvaloniaProperty.Register<TreeDataGrid, bool>(nameof(CanUserResizeColumns), true);
 
@@ -57,6 +60,11 @@ namespace Avalonia.Controls
                 o => o.Source,
                 (o, v) => o.Source = v);
 
+        public static readonly RoutedEvent<TreeDataGridColumnReorderedEventArgs> ColumnReorderedEvent =
+            RoutedEvent.Register<TreeDataGrid, TreeDataGridColumnReorderedEventArgs>(
+                nameof(ColumnReordered),
+                RoutingStrategies.Bubble);
+
         public static readonly RoutedEvent<TreeDataGridRowDragStartedEventArgs> RowDragStartedEvent =
             RoutedEvent.Register<TreeDataGrid, TreeDataGridRowDragStartedEventArgs>(
                 nameof(RowDragStarted),
@@ -81,7 +89,7 @@ namespace Avalonia.Controls
         private IScrollable? _scroll;
         private IScrollable? _headerScroll;
         private ITreeDataGridSelectionInteraction? _selection;
-        private Control? _userSortColumn;
+        private IColumn? _userSortColumn;
         private ListSortDirection _userSortDirection;
         private TreeDataGridCellEventArgs? _cellArgs;
         private TreeDataGridRowEventArgs? _rowArgs;
@@ -89,6 +97,7 @@ namespace Avalonia.Controls
         private bool _hideDragAdorner;
         private DispatcherTimer? _autoScrollTimer;
         private bool _autoScrollDirection;
+        private Canvas? _columnReorderAdorner;
 
         public TreeDataGrid()
         {
@@ -107,6 +116,21 @@ namespace Avalonia.Controls
         {
             get => GetValue(AutoDragDropRowsProperty);
             set => SetValue(AutoDragDropRowsProperty, value);
+        }
+
+        /// <summary>
+        /// Gets or sets a value indicating whether the user can reorder columns by dragging their
+        /// headers. The default is true.
+        /// </summary>
+        /// <remarks>
+        /// Reordering moves the column in the source's column list (which must be a
+        /// <see cref="ColumnList{TModel}"/>) and raises <see cref="ColumnReordered"/>. The
+        /// expander column of a hierarchical source cannot be moved.
+        /// </remarks>
+        public bool CanUserReorderColumns
+        {
+            get => GetValue(CanUserReorderColumnsProperty);
+            set => SetValue(CanUserReorderColumnsProperty, value);
         }
 
         public bool CanUserResizeColumns
@@ -215,6 +239,15 @@ namespace Avalonia.Controls
         public event EventHandler<TreeDataGridCellEventArgs>? CellValueChanged;
         public event EventHandler<TreeDataGridRowEventArgs>? RowClearing;
         public event EventHandler<TreeDataGridRowEventArgs>? RowPrepared;
+
+        /// <summary>
+        /// Raised after the user has moved a column by dragging its header.
+        /// </summary>
+        public event EventHandler<TreeDataGridColumnReorderedEventArgs>? ColumnReordered
+        {
+            add => AddHandler(ColumnReorderedEvent, value!);
+            remove => RemoveHandler(ColumnReorderedEvent, value!);
+        }
 
         public event EventHandler<TreeDataGridRowDragStartedEventArgs>? RowDragStarted
         {
@@ -486,9 +519,13 @@ namespace Avalonia.Controls
                 columnHeader.ColumnIndex < _source.Columns.Count &&
                 CanUserSortColumns)
             {
-                if (_userSortColumn != columnHeader)
+                var column = _source.Columns[columnHeader.ColumnIndex];
+
+                // Compare columns rather than header controls: headers are recycled, for example
+                // when columns are reordered.
+                if (_userSortColumn != column)
                 {
-                    _userSortColumn = columnHeader;
+                    _userSortColumn = column;
                     _userSortDirection = ListSortDirection.Ascending;
                 }
                 else
@@ -497,9 +534,130 @@ namespace Avalonia.Controls
                         ListSortDirection.Descending : ListSortDirection.Ascending;
                 }
 
-                var column = _source.Columns[columnHeader.ColumnIndex];
                 _source.SortBy(column, _userSortDirection);
             }
+        }
+
+        /// <summary>
+        /// Gets the index in the column list before which a column being dragged by its header
+        /// would be inserted, or -1 if no column header is being dragged.
+        /// </summary>
+        internal int ColumnReorderInsertIndex { get; private set; } = -1;
+
+        internal bool CanReorderColumn(int columnIndex)
+        {
+            return CanUserReorderColumns &&
+                _source?.Columns is IReorderableColumns columns &&
+                columns.CanMove(columnIndex);
+        }
+
+        /// <summary>
+        /// Updates the column reorder indicator while a column header is being dragged.
+        /// </summary>
+        /// <param name="x">The pointer's X position relative to the column headers presenter.</param>
+        internal void UpdateColumnReorder(double x)
+        {
+            if (_source is null || ColumnHeadersPresenter is not { } presenter)
+                return;
+
+            var (insertIndex, insertX) = GetColumnInsertPosition(_source.Columns, x);
+            ColumnReorderInsertIndex = insertIndex;
+
+            var adorner = GetOrCreateColumnReorderAdorner();
+
+            if (adorner is not null && presenter.TranslatePoint(new Point(insertX, 0), this) is { } p)
+            {
+                var line = (Rectangle)adorner.Children[0];
+                Canvas.SetLeft(line, p.X - (line.Width / 2));
+                Canvas.SetTop(line, 0);
+                line.Height = Bounds.Height;
+            }
+        }
+
+        /// <summary>
+        /// Ends a column header drag, moving the column if it was dropped somewhere else.
+        /// </summary>
+        /// <param name="columnIndex">The index of the column being dragged.</param>
+        /// <param name="x">The pointer's X position relative to the column headers presenter.</param>
+        internal void CompleteColumnReorder(int columnIndex, double x)
+        {
+            CancelColumnReorder();
+
+            if (_source?.Columns is not IReorderableColumns reorderable ||
+                !CanReorderColumn(columnIndex))
+                return;
+
+            var columns = _source.Columns;
+            var (insertIndex, _) = GetColumnInsertPosition(columns, x);
+            var newIndex = insertIndex > columnIndex ? insertIndex - 1 : insertIndex;
+
+            if (newIndex == columnIndex || newIndex < 0 || newIndex >= columns.Count)
+                return;
+
+            var column = columns[columnIndex];
+            reorderable.Move(columnIndex, newIndex);
+            RaiseEvent(new TreeDataGridColumnReorderedEventArgs(column, columnIndex, newIndex));
+        }
+
+        internal void CancelColumnReorder()
+        {
+            ColumnReorderInsertIndex = -1;
+
+            if (_columnReorderAdorner?.Parent is AdornerLayer layer)
+                layer.Children.Remove(_columnReorderAdorner);
+            _columnReorderAdorner = null;
+        }
+
+        // Gets the index before which a column dropped at x is inserted (the column under x, or
+        // the one after it if x is past its middle), and the X position of that boundary.
+        private static (int index, double x) GetColumnInsertPosition(IColumns columns, double x)
+        {
+            var start = 0.0;
+
+            for (var i = 0; i < columns.Count; ++i)
+            {
+                var column = columns[i];
+
+                if (!column.IsVisible)
+                    continue;
+
+                var width = double.IsNaN(column.ActualWidth) ? 0 : column.ActualWidth;
+
+                if (x < start + (width / 2))
+                    return (i, start);
+
+                start += width;
+            }
+
+            return (columns.Count, start);
+        }
+
+        private Canvas? GetOrCreateColumnReorderAdorner()
+        {
+            if (_columnReorderAdorner is not null)
+                return _columnReorderAdorner;
+
+            var adornerLayer = AdornerLayer.GetAdornerLayer(this);
+
+            if (adornerLayer is null)
+                return null;
+
+            _columnReorderAdorner = new Canvas
+            {
+                Children =
+                {
+                    new Rectangle
+                    {
+                        Fill = TextElement.GetForeground(this),
+                        Width = 2,
+                    },
+                },
+                IsHitTestVisible = false,
+            };
+
+            adornerLayer.Children.Add(_columnReorderAdorner);
+            AdornerLayer.SetAdornedElement(_columnReorderAdorner, this);
+            return _columnReorderAdorner;
         }
 
         private Canvas? GetOrCreateDragAdorner()

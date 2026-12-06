@@ -3,6 +3,7 @@ using System.ComponentModel;
 using Avalonia.Controls.Models.TreeDataGrid;
 using Avalonia.Input;
 using Avalonia.Controls.Utils;
+using Avalonia.VisualTree;
 
 namespace Avalonia.Controls.Primitives
 {
@@ -30,6 +31,8 @@ namespace Avalonia.Controls.Primitives
         private ListSortDirection? _sortDirection;
         private TreeDataGrid? _owner;
         private Thumb? _resizer;
+        private Point? _reorderPressPoint;
+        private bool _isReordering;
 
         public bool CanUserResize
         {
@@ -72,6 +75,8 @@ namespace Avalonia.Controls.Primitives
 
         public void Unrealize()
         {
+            EndReorder();
+
             if (_model is INotifyPropertyChanged oldInpc)
                 oldInpc.PropertyChanged -= OnModelPropertyChanged;
 
@@ -92,6 +97,95 @@ namespace Avalonia.Controls.Primitives
                 _resizer.DragDelta += ResizerDragDelta;
                 _resizer.DoubleTapped += ResizerDoubleTapped;
             }
+        }
+
+        protected override void OnPointerPressed(PointerPressedEventArgs e)
+        {
+            base.OnPointerPressed(e);
+
+            EndReorder();
+
+            if (_owner is not { } owner ||
+                owner.ColumnHeadersPresenter is not { } presenter ||
+                !e.GetCurrentPoint(this).Properties.IsLeftButtonPressed ||
+                IsInResizer(e.Source as Visual) ||
+                !owner.CanReorderColumn(ColumnIndex))
+                return;
+
+            _reorderPressPoint = e.GetPosition(presenter);
+        }
+
+        protected override void OnPointerMoved(PointerEventArgs e)
+        {
+            base.OnPointerMoved(e);
+
+            if (_reorderPressPoint is not { } start ||
+                _owner?.ColumnHeadersPresenter is not { } presenter)
+                return;
+
+            var position = e.GetPosition(presenter);
+
+            if (!_isReordering)
+            {
+                // The drag starts once the pointer has moved sideways past the platform's drag
+                // threshold.
+                var threshold = (this.GetPlatformSettings()?.GetTapSize(e.Pointer.Type).Width ?? 8) / 2;
+
+                if (Math.Abs(position.X - start.X) <= threshold)
+                    return;
+
+                _isReordering = true;
+                PseudoClasses.Set(":dragging", true);
+            }
+
+            _owner.UpdateColumnReorder(position.X);
+            e.Handled = true;
+        }
+
+        protected override void OnPointerReleased(PointerReleasedEventArgs e)
+        {
+            if (_isReordering && _owner is { } owner && owner.ColumnHeadersPresenter is { } presenter)
+            {
+                var x = e.GetPosition(presenter).X;
+                var columnIndex = ColumnIndex;
+
+                EndReorder();
+
+                // The release is not passed on to the button, so it is not a click and does not
+                // sort; releasing the capture un-presses the button.
+                e.Pointer.Capture(null);
+                e.Handled = true;
+                owner.CompleteColumnReorder(columnIndex, x);
+                return;
+            }
+
+            EndReorder();
+            base.OnPointerReleased(e);
+        }
+
+        protected override void OnPointerCaptureLost(PointerCaptureLostEventArgs e)
+        {
+            EndReorder();
+            base.OnPointerCaptureLost(e);
+        }
+
+        // A press on the resize grip is handled by the grip and does not start a reorder.
+        private bool IsInResizer(Visual? source)
+        {
+            return _resizer is not null && source is not null &&
+                (source == _resizer || _resizer.IsVisualAncestorOf(source));
+        }
+
+        private void EndReorder()
+        {
+            if (_isReordering)
+            {
+                _isReordering = false;
+                PseudoClasses.Set(":dragging", false);
+                _owner?.CancelColumnReorder();
+            }
+
+            _reorderPressPoint = null;
         }
 
         private void ResizerDoubleTapped(object? sender, Interactivity.RoutedEventArgs e)
