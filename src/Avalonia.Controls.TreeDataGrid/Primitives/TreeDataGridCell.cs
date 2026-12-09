@@ -73,7 +73,12 @@ namespace Avalonia.Controls.Primitives
             Model = null;
         }
 
-        protected internal void BeginEdit()
+        /// <summary>
+        /// Puts the cell in edit mode, as its begin-edit gestures do; nothing when it is already editing. Lets an
+        /// application start an edit from its own command (a menu item, a key it routes itself) when the column's
+        /// <see cref="BeginEditGestures"/> are <see cref="BeginEditGestures.None"/>.
+        /// </summary>
+        public void BeginEdit()
         {
             if (!IsEditing)
             {
@@ -83,13 +88,15 @@ namespace Avalonia.Controls.Primitives
             }
         }
 
-        protected internal void CancelEdit()
+        /// <summary>Leaves edit mode without writing the edited value; nothing when the cell is not editing.</summary>
+        public void CancelEdit()
         {
             if (EndEditCore() && Model is IEditableObject editable)
                 editable.CancelEdit();
         }
 
-        protected internal void EndEdit()
+        /// <summary>Leaves edit mode and writes the edited value; nothing when the cell is not editing.</summary>
+        public void EndEdit()
         {
             if (EndEditCore() && Model is IEditableObject editable)
             {
