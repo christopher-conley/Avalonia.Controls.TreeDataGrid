@@ -374,6 +374,9 @@ namespace Avalonia.Controls
 
         protected void OnPreviewKeyDown(object? o, KeyEventArgs e)
         {
+            if (IsInEditingCell(e.Source))
+                return;
+
             _selection?.OnPreviewKeyDown(this, e);
         }
 
@@ -390,6 +393,10 @@ namespace Avalonia.Controls
         protected override void OnKeyDown(KeyEventArgs e)
         {
             base.OnKeyDown(e);
+
+            if (IsInEditingCell(e.Source))
+                return;
+
             _selection?.OnKeyDown(this, e);
         }
 
@@ -406,7 +413,21 @@ namespace Avalonia.Controls
             if (e.Text is { Length: > 0 } && char.IsControl(e.Text[0]))
                 return;
 
+            if (IsInEditingCell(e.Source))
+                return;
+
             _selection?.OnTextInput(this, e);
+        }
+
+        /// <summary>
+        /// Whether <paramref name="source"/> is inside a cell being edited (its editor or a part of
+        /// it): the keys and text typed there belong to the editor, so the selection's keyboard
+        /// handling (the arrows, Page Up/Down, Home/End, Ctrl+A, the type-ahead) leaves them alone.
+        /// </summary>
+        private static bool IsInEditingCell(object? source)
+        {
+            return source is Visual visual && visual is not TreeDataGridCell &&
+                visual.FindAncestorOfType<TreeDataGridCell>() is { IsEditing: true };
         }
 
         protected override void OnPointerPressed(PointerPressedEventArgs e)
